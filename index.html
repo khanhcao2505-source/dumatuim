@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <title>Simple 2D Shooter</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    html,body { height:100%; margin:0; display:flex; align-items:center; justify-content:center; background:#111; color:#eee; font-family:Arial, sans-serif; }
+    canvas { background:#0b1220; display:block; border:4px solid #222; box-shadow: 0 8px 30px rgba(0,0,0,0.6); }
+    .overlay {
+      position: absolute; top:16px; left:16px; color:#fff; font-weight:600;
+      background:rgba(0,0,0,0.3); padding:6px 10px; border-radius:6px;
+    }
+    .center-msg {
+      position: absolute; inset:0; display:flex; align-items:center; justify-content:center; pointer-events:none;
+      color:#fff; font-size:20px; text-align:center;
+    }
+  </style>
+</head>
+<body>
+  <div style="position:relative;">
+    <canvas id="game" width="640" height="480"></canvas>
+    <div class="overlay" id="hud">Score: 0 · Lives: 3</div>
+    <div class="center-msg" id="centerMsg"></div>
+  </div>
+
+<script>
+/* Simple 2D shooter
+   Controls:
+     Arrow keys or WASD to move
+     Space to shoot
+     R to restart after game over
+*/
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const hud = document.getElementById('hud');
+const centerMsg = document.getElementById('centerMsg');
+
+const W = canvas.width, H = canvas.height;
+
+let keys = {};
+addEventListener('keydown', e => keys[e.key.toLowerCase()] = true);
+addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+function clamp(v, a, b){ return Math.max(a, Math.min(b, v)); }
+
+class Player {
+  constructor(){
+    this.w = 32; this.h = 32;
+    this.x = W/2 - this.w/2;
+    this.y = H - this.h - 10;
+    this.speed = 240; // px/s
+    this.cooldown = 0;
+    this.lives = 3;
+  }
+  update(dt){
+    let dx = 0, dy = 0;
+    if (keys['arrowleft'] || keys['a']) dx = -1;
+    if (keys['arrowright']|| keys['d']) dx = 1;
+    if (keys['arrowup']   || keys['w']) dy = -1;
+    if (keys['arrowdown'] || keys['s']) dy = 1;
+    this.x += dx * this.speed * dt;
+    this.y += dy * this.speed * dt;
+    this.x = clamp(this.x, 0, W - this.w);
+    this.y = clamp(this.y, 0, H - this.h);
+
+    this.cooldown -= dt;
+    if ((keys[' '] || keys['space']) && this.cooldown <= 0){
+      this.shoot();
+      this.cooldown = 0.22;
+    }
+  }
+  shoot(){
+    bullets.push(new Bullet(this.x + this.w/2, this.y));
+  }
+  draw(){
+    // simple triangle ship
+    ctx.save();
+    ctx.translate(this.x + this.w/2, this.y + this.h/2);
+    ctx.fillStyle = '#8be9fd';
+    ctx.beginPath();
+    ctx.moveTo(0, -16);
+    ctx.lineTo(12, 12);
+    ctx.lineTo(-12, 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+class Bullet {
+  constructor(x,y){
+    this.x = x; this.y = y;
+    this.r = 4;
+    this.speed = 420;
+    this.dead = false;
+  }
+  update(dt){
+    this.y -= this.speed * dt;
+    if (this.y < -10) this.dead = true;
+  }
+  draw(){
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.r, 0, Math.PI*2);
+    ctx.fillStyle = '#ffd86b';
+    ctx.fill();
+  }
+}
+
+class Enemy {
+  constructor(x,y,spd){
+    this.x = x; this.y = y;
+    this.w = 28; this.h = 20;
+    this.speed = spd || (60 + Math.random()*80);
+    this.dead = false;
+  }
+  update(dt){
+    this.y += this.speed * dt;
+    if (this.y > H + 40) { this.dead = true; player.lives--; spawnFlash(this.x, this.y); }
+  }
+  draw(){
+    ctx.fillStyle = '#ff6b6b';
+    ctx.fillRect(this.x - this.w/2, this.y - this.h/2, this.w, this.h);
+    // eyes
+    ctx.fillStyle = '#222';
+    ctx.fillRect(this.x-8, this.y-3, 4,4);
+    ctx.fillRect(this.x+4, this.y-3, 4,4);
+  }
+}
+
+let player, bullets, enemies, score, spawnTimer, gameOver, flashes;
+
+function spawnFlash(x,y){
+  flashes.push({x,y, t:0});
+}
+
+function reset(){
+  player = new Player();
+  bullets = [];
+  enemies = [];
+  flashes = [];
+  score = 0;
+  spawnTimer = 0;
+  gameOver = false;
+  centerMsg.textContent = '';
+}
+
+function spawnEnemy(){
+  const margin = 30;
+  const x = margin + Math.random()*(W - margin*2);
+  enemies.push(new Enemy(x, -20, 60 + Math.random()*120 + score*0.5));
+}
+
+function rectIntersect(a,b){
+  return !(a.x > b.x + b.w || a.x + a.w < b.x || a.y > b.y + b.h || a.y + a.h < b.y);
+}
+
+let last = performance.now();
+reset();
+
+function update(){
+  const now = performance.now();
+  let dt = (now - last)/1000;
+  if (dt > 0.05) dt = 0.05; // clamp big dt
+  last = now;
+
+  if (!gameOver){
+    player.update(dt);
+    bullets.forEach(b=>b.update(dt));
+    enemies.forEach(e=>e.update(dt));
+
+    // collisions: bullets <-> enemies
+    for (let b of bullets){
+      if (b.dead) continue;
+      for (let e of enemies){
+        if (e.dead) continue;
+        // simple circle/rect collision
+        if (b.x > e.x - e.w/2 && b.x < e.x + e.w/2 && b.y > e.y - e.h/2 && b.y < e.y + e.h/2){
+          b.dead = true; e.dead = true; score += 10; spawnFlash(e.x, e.y);
+        }
+      }
+    }
+
+    // player <-> enemies
+    for (let e of enemies){
+      if (e.dead) continue;
+      const playerRect = {x:player.x, y:player.y, w:player.w, h:player.h};
+      const enemyRect = {x:e.x - e.w/2, y:e.y - e.h/2, w:e.w, h:e.h};
+      if (rectIntersect(playerRect, enemyRect)){
+        e.dead = true;
+        player.lives--;
+        spawnFlash(e.x, e.y);
+      }
+    }
+
+    bullets = bullets.filter(b=>!b.dead);
+    enemies = enemies.filter(e=>!e.dead);
+
+    // spawn control
+    spawnTimer -= dt;
+    if (spawnTimer <= 0){
+      spawnEnemy();
+      spawnTimer = Math.max(0.4, 1.2 - score*0.01); // spawn faster as score increases
+    }
+
+    // flashes
+    for (let f of flashes) f.t += dt;
+    flashes = flashes.filter(f=>f.t < 0.25);
+
+    // HUD + gameover check
+    hud.textContent = `Score: ${score} · Lives: ${player.lives}`;
+    if (player.lives <= 0) {
+      gameOver = true;
+      centerMsg.innerHTML = 'Game Over<br>Nhấn R để chơi lại';
+    }
+  } else {
+    // allow restart
+    if (keys['r']) reset();
+  }
+
+  draw();
+  requestAnimationFrame(update);
+}
+
+function draw(){
+  ctx.clearRect(0,0,W,H);
+
+  // background stars
+  ctx.fillStyle = '#071226';
+  ctx.fillRect(0,0,W,H);
+  // draw player
+  player.draw();
+
+  // bullets
+  for (let b of bullets) b.draw();
+
+  // enemies
+  for (let e of enemies) e.draw();
+
+  // flashes (explosions)
+  for (let f of flashes){
+    const a = 1 - (f.t/0.25);
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, 12 * (1 + f.t*3), 0, Math.PI*2);
+    ctx.fillStyle = `rgba(255,200,100,${a})`;
+    ctx.fill();
+  }
+
+  // score display (top-right small)
+  ctx.fillStyle = 'rgba(255,255,255,0.06)';
+  ctx.fillRect(W-140, 8, 132, 28);
+}
+
+// small UI tweak: spacebar name mapping for some browsers
+addEventListener('keydown', (e)=>{
+  if (e.code === 'Space') keys[' '] = true;
+});
+
+update(); // start loop
+</script>
+</body>
+</html>
